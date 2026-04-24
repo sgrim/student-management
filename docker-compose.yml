@@ -1,0 +1,90 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────
+#  Student Management – docker-compose
+#
+#  Services:
+#    db       – PostgreSQL 16
+#    backend  – Spring Boot 3 / Java 21
+#    frontend – Angular 19 served via Nginx
+# ─────────────────────────────────────────────────────────────
+
+services:
+
+  # ── PostgreSQL Database ──────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    container_name: students_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       ${DB_NAME:-studentsdb}
+      POSTGRES_USER:     ${DB_USER:-students_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-students_pass}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-students_user} -d ${DB_NAME:-studentsdb}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - students_net
+
+  # ── Spring Boot Backend ──────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: students_backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # ── Activar perfil prod (PostgreSQL) ──
+      SPRING_PROFILES_ACTIVE: prod
+      # ── Datasource ──
+      SPRING_DATASOURCE_URL:      jdbc:postgresql://db:5432/${DB_NAME:-studentsdb}
+      SPRING_DATASOURCE_USERNAME: ${DB_USER:-students_user}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-students_pass}
+      # ── JPA ──
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      SPRING_JPA_SHOW_SQL: "false"
+      # ── Server ──
+      SERVER_PORT: 8080
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/api/v1/students > /dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 10s
+      start_period: 90s
+      retries: 5
+    networks:
+      - students_net
+
+  # ── Angular Frontend (Nginx) ─────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: students_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend        # solo espera que el contenedor exista, no healthcheck
+    ports:
+      - "4200:80"
+    networks:
+      - students_net
+
+# ── Volumes ──────────────────────────────────────────────────
+volumes:
+  postgres_data:
+    driver: local
+
+# ── Networks ─────────────────────────────────────────────────
+networks:
+  students_net:
+    driver: bridge
